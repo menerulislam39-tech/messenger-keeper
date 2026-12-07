@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: messenger-keeper
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /ping
+    envVars:
+      - key: MESSENGER_COOKIES
+        sync: false
+      - key: MESSENGER_EMAIL
+        sync: false
+      - key: MESSENGER_PASSWORD
+        sync: false
