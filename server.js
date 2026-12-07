@@ -5,6 +5,7 @@
 // কমান্ড নেই, কোনো মেসেজ পাঠায় না, শুধু প্রেজেন্স ধরে রাখে।
 const express = require('express');
 const fs = require('fs');
+const https = require('https');
 const path = require('path');
 const login = require('@eryxenx/fca');
 
@@ -32,6 +33,15 @@ let loginTimer = null;
 let cookiesPresent = false;
 let cookieStatus = 'কুকি দেওয়া হয়নি — লগইন হবে না';
 let logs = [];
+
+// লিঙ্ক বাউন্স (v2.5.0) — ডেস্কটপ সাইটে অনলাইন স্ট্যাটাস দেখায় না,
+// নরমাল (মোবাইল) সাইটে অ্যাক্টিভিটি স্ট্যাটাস দেখায়। তাই কিপার শুধু
+// MQTT-তে বসে থাকবে না — ৩ মিনিট পর পর Messenger + Facebook-এর
+// নরমাল লিঙ্কে সেশনের কুকি দিয়ে হিট করবে, যেন ব্রাউজারে সাইট খোলা
+// আছে। FCA-র নিজের sessionKeeper এটা করে, কিন্তু ৯০ মিনিট পর পর।
+let bounceTimer = null;
+let lastBounceAt = 'এখনো না';
+let lastBounceStatus = '';
 
 // অনলাইন/অফলাইন হিসাব — নাম, কখন অনলাইন হলো, কখন অফলাইন গেল, কতক্ষণ ছিল
 let accountName = '';
@@ -211,6 +221,58 @@ function beginSession() {
     if (offlineGraceTimer) { clearTimeout(offlineGraceTimer); offlineGraceTimer = null; }
     addLog(`অনলাইন শুরু — ${fmtTime(sessionStart)}`);
     fbSaveStatus();
+    startBounce();
+}
+
+function bounceOnce() {
+    if (!api || !loggedIn) return;
+    let cookies = '';
+    try {
+        const state = api.getAppState ? api.getAppState() : [];
+        cookies = (state || [])
+            .filter((c) => c && (c.key || c.name) && c.value !== undefined)
+            .map((c) => `${c.key || c.name}=${c.value}`)
+            .join('; ');
+    } catch (e) { return; }
+    if (!cookies) return;
+    const urls = ['https://www.messenger.com/', 'https://www.facebook.com/'];
+    let done = 0;
+    const results = [];
+    const finish = () => {
+        lastBounceAt = nowTime();
+        lastBounceStatus = results.join(' ') || 'এরর';
+        addLog(`বাউন্স: ${lastBounceStatus}`);
+    };
+    for (const u of urls) {
+        let req;
+        try {
+            req = https.get(u, {
+                headers: {
+                    Cookie: cookies,
+                    // নরমাল (মোবাইল) সাইটের মতো হিট — ডেস্কটপ সাইটে স্ট্যাটাস দেখায় না
+                    'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Redmi Turbo 4 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+                    Accept: 'text/html,application/xhtml+xml',
+                },
+                timeout: 10000,
+            }, (res) => {
+                results.push(`${u.replace('https://www.', '').replace('/', '')}:${res.statusCode}`);
+                res.resume();
+                if (++done === urls.length) finish();
+            });
+        } catch (e) {
+            if (++done === urls.length) finish();
+            continue;
+        }
+        req.on('timeout', () => { try { req.destroy(); } catch (e) {} });
+        req.on('error', () => { if (++done === urls.length) finish(); });
+    }
+}
+
+function startBounce() {
+    if (bounceTimer) return;
+    bounceTimer = setInterval(() => { bounceOnce(); }, 3 * 60 * 1000);
+    if (bounceTimer.unref) bounceTimer.unref();
+    setTimeout(() => { bounceOnce(); }, 15 * 1000); // লগইনের ১৫ সেকেন্ড পর প্রথম বাউন্স
 }
 
 function endSession(reason) {
@@ -561,6 +623,8 @@ app.get('/ping', (req, res) => {
             durationSec: h.durationSec,
         })),
         lastEventAt,
+        lastBounceAt,
+        lastBounceStatus,
         lastLoginAt,
         loginAttempts,
         uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
