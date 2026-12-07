@@ -42,6 +42,7 @@ let logs = [];
 let bounceTimer = null;
 let lastBounceAt = 'এখনো না';
 let lastBounceStatus = '';
+let deviceSource = ''; // FCA ডিভাইস আইডি কোথা থেকে এলো: page / fallback / (খালি)
 
 // অনলাইন/অফলাইন হিসাব — নাম, কখন অনলাইন হলো, কখন অফলাইন গেল, কতক্ষণ ছিল
 let accountName = '';
@@ -493,6 +494,11 @@ async function attemptLogin() {
             lastError = '';
             cookieStatus = 'কুকি কাজ করছে ✅ — লগইন আছে';
             addLog(`Messenger-এ লগইন আছে ✅ (ID: ${userId})`);
+            // ডিভাইস আইডি প্যাচ (v2.6.0) — পেজ থেকে এলো নাকি fallback, সেটা জানা দরকার
+            try {
+                deviceSource = String((global && global.__fcaDeviceSource) || '');
+                if (deviceSource) addLog(`ডিভাইস আইডি: ${deviceSource === 'page' ? 'Facebook পেজ থেকে' : 'স্থায়ী fallback (পেজে ছিল না)'}`);
+            } catch (e) {}
             // সেশন রিফ্রেশ হলে নতুন কুকি ফাইলে সেভ হবে (Render রিস্টার্টে ফাইল মুছে
             // যায় — স্থায়ী কুকি Render env-এই রাখতে হবে)
             try {
@@ -625,6 +631,7 @@ app.get('/ping', (req, res) => {
         lastEventAt,
         lastBounceAt,
         lastBounceStatus,
+        deviceSource: deviceSource || null,
         lastLoginAt,
         loginAttempts,
         uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
