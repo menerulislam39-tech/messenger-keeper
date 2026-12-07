@@ -32,6 +32,7 @@ Messenger সবসময় অনলাইন রাখে — ব্রাউ
 - কেউ "hi" লিখলে "halo" বলে (প্রতি চ্যাটে ৩০ সেকেন্ডে ১ বার)।
 - E2EE: Messenger-এর চ্যাট এনক্রিপ্ট করা — এনক্রিপ্ট করা চ্যাটের মেসেজ MQTT-তে আসে না। v2.2.0-এ E2EE সকেট যুক্ত করার চেষ্টা হয়েছিল, কিন্তু Facebook সেশন বন্ধ করে দিত (account_inactive/login_blocked) আর ৫০ সেকেন্ড পর পর লগইন লুপ হতো — তাই v2.2.1-এ বাতিল করে আগের MQTT পথে ফেরা হয়েছে। এনক্রিপ্ট করা চ্যাটের "hi" এখনো আসে না — উপায় আলাদা করে খুঁজতে হবে। প্যানেল + /ping-এ `e2eeConnected` দেখা যায় (এখন বন্ধ)।
 - v2.3.0 presence ফিক্স: FCA-র MQTT হ্যান্ডশেকে `fg: false, no_auto_fg: true` থাকায় Facebook সেশনটাকে foreground ধরে না — প্রোফাইলে "Active Xm ago" আটকে থাকে। `scripts/patch-fca-presence.js` (postinstall) ওই দুটো ফ্ল্যাগ বদলে দেয় (`fg: true, no_auto_fg: false`); FCA 1.3.5-এ পিন করা যাতে প্যাচের টার্গেট না বদলায়। node_modules ডিপ্লয় হয় না বলে প্যাচ postinstall-এ চলে।
+- v2.4.0: FCA /foreground_state শুধু কানেক্টের সময় একবার পাঠায়, কিন্তু Facebook "available" ধরে রাখে না — কয়েক মিনিট পর অ্যাকাউন্ট "Active now" থেকে পড়ে যায়। একই প্যাচ স্ক্রিপ্ট এখন ৫ মিনিট পর পর foreground_state + set_client_settings আবার পাঠায় (ctx.mqttClient দিয়ে, রিকানেক্টেও চলবে, একটাই টাইমার)।
 
 ## অনলাইন / অফলাইন হিসাব
 

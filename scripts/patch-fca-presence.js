@@ -1,4 +1,4 @@
-// FCA presence patch (postinstall) — v2.3.0
+// FCA presence patch (postinstall) — v2.3.0 + v2.4.0
 //
 // Problem: the keeper's MQTT stays up, but Facebook never shows the
 // account as "Active" — the profile badge freezes at the user's own
@@ -32,6 +32,32 @@ const replacements = [
     ['no_auto_fg: true', 'no_auto_fg: false'],
 ];
 
+// v2.4.0: re-publish foreground state every 5 min. FCA publishes
+// /foreground_state only ONCE at connect, but Facebook treats
+// "available" as soft state — minutes after login the account falls
+// out of "Active now" and the profile badge freezes at "Active Xm
+// ago". A real foreground web client stays available; this timer
+// keeps the session's availability fresh. Anchored on the single
+// /set_client_settings publish line inside publishSync().
+const fgAnchor = '        mqttClient.publish("/set_client_settings", JSON.stringify({ make_user_available_when_in_foreground: true }), { qos: 1 });';
+const fgRefresh = fgAnchor + `
+        // Keeper patch (v2.4.0): refresh foreground state every 5 min so
+        // Facebook keeps counting this session as an active foreground
+        // session. Uses ctx.mqttClient (current client, survives
+        // reconnects); guarded so repeated connects never stack timers.
+        if (!ctx._fgRefreshInterval) {
+          ctx._fgRefreshInterval = setInterval(function () {
+            try {
+              const c = ctx.mqttClient;
+              if (c && c.connected && !ctx._ending) {
+                c.publish("/foreground_state", JSON.stringify({ foreground: chatOn }), { qos: 1 });
+                c.publish("/set_client_settings", JSON.stringify({ make_user_available_when_in_foreground: true }), { qos: 1 });
+              }
+            } catch (e) {}
+          }, 5 * 60 * 1000);
+          if (ctx._fgRefreshInterval.unref) ctx._fgRefreshInterval.unref();
+        }`;
+
 try {
     if (!fs.existsSync(target)) {
         console.log('[patch-fca-presence] FCA connectMqtt.js not found, skipping.');
@@ -49,6 +75,16 @@ try {
         } else {
             console.warn(`[patch-fca-presence] WARNING: pattern not found: ${from}`);
         }
+    }
+    // Foreground refresh timer (v2.4.0) — appended after the anchor line.
+    if (src.includes('ctx._fgRefreshInterval')) {
+        console.log('[patch-fca-presence] already patched: foreground refresh timer');
+    } else if (src.includes(fgAnchor)) {
+        src = src.split(fgAnchor).join(fgRefresh);
+        changed++;
+        console.log('[patch-fca-presence] patched: foreground refresh timer added');
+    } else {
+        console.warn('[patch-fca-presence] WARNING: foreground anchor not found');
     }
     if (changed > 0) {
         fs.writeFileSync(target, src);
