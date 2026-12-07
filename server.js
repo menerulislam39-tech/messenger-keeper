@@ -39,6 +39,133 @@ let offlineGraceTimer = null;
 let history = [];
 const HISTORY_FILE = path.join(__dirname, 'presence_history.json');
 
+// নোটিফিকেশন (M Notify — Telegram-এ খবর যাবে)
+// M_NOTIFY_URL: https://m-9y7x.onrender.com/api/notify (ডিফল্ট)
+// M_NOTIFY_KEY: M-এর Render env-এর W_NOTIFY_KEY-এর মান — Render ড্যাশবোর্ডে
+// কপি করে এই সার্ভিসের env-এ বসাতে হবে (চ্যাটে কখনো পেস্ট করবে না)
+const M_NOTIFY_URL = (process.env.M_NOTIFY_URL || 'https://m-9y7x.onrender.com/api/notify').replace(/\/$/, '');
+const M_NOTIFY_KEY = (process.env.M_NOTIFY_KEY || '').trim();
+let notifyWarned = false;
+
+async function sendNotify(text) {
+    if (!M_NOTIFY_KEY) {
+        if (!notifyWarned) {
+            notifyWarned = true;
+            addLog('নোটিফিকেশন বন্ধ — M_NOTIFY_KEY বসানো নেই (Render env-এ বসাও)');
+        }
+        return false;
+    }
+    try {
+        const res = await fetch(M_NOTIFY_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Notify-Key': M_NOTIFY_KEY },
+            body: JSON.stringify({ text }),
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) { addLog(`নোটিফিকেশন পাঠানো যায়নি (HTTP ${res.status})`); return false; }
+        return true;
+    } catch (e) {
+        addLog(`নোটিফিকেশন পাঠানো যায়নি: ${e.message}`);
+        return false;
+    }
+}
+
+// সমস্যার হিসাব — ৫ মিনিট চেষ্টা করে ঠিক না হলে নোটিফিকেশন, তারপর
+// প্রতি ৫ মিনিটে আবার, এক সমস্যায় সর্বোচ্চ ২০ বার; ঠিক হলে ১ বার খবর
+let currentProblem = null; // {kind, label, since, notified, lastNotify}
+const ALERT_GRACE_MS = 5 * 60 * 1000;
+const ALERT_REPEAT_MS = 5 * 60 * 1000;
+const ALERT_MAX = 20;
+
+// hi → halo রিপ্লাই — প্রতি চ্যাটে ৩০ সেকেন্ডে ১ বারের বেশি নয়
+const hiCooldown = new Map();
+
+function currentProblemKind() {
+    if (loggedIn && mqttAlive) return null;
+    if (!cookiesPresent) return { kind: 'cookie', label: 'কুকি নেই — MESSENGER_COOKIES বসানো হয়নি' };
+    if (cookieStatus.includes('অবৈধ') || cookieStatus.includes('প্রয়োজনীয় কুকি')) return { kind: 'cookie', label: `কুকি সমস্যা — ${cookieStatus}` };
+    const e = classifyError(lastError || '');
+    if (e === 'checkpoint' || e === 'account-locked' || e === 'invalid-credentials') return { kind: 'account', label: `অ্যাকাউন্ট সমস্যা — ${lastError || 'লগইন হচ্ছে না'}` };
+    if (loginAttempts > 0 && (lastError || '').includes('লগইন ব্যর্থ')) return { kind: 'account', label: `অ্যাকাউন্ট সমস্যা — ${lastError}` };
+    return { kind: 'connection', label: 'কানেকশন হচ্ছে না — MQTT/লগইন ছুটে আছে' };
+}
+
+async function checkProblems() {
+    const p = currentProblemKind();
+    if (!p) {
+        if (currentProblem && currentProblem.notified > 0) {
+            await sendNotify(`✅ Messenger Keeper ঠিক হয়েছে — ${currentProblem.label} আর নেই, ${accountName || userId || 'অ্যাকাউন্ট'} আবার অনলাইন।`);
+            addLog('সমস্যা ঠিক হয়েছে — নোটিফিকেশন পাঠানো হয়েছে');
+        }
+        currentProblem = null;
+        return;
+    }
+    if (!currentProblem || currentProblem.kind !== p.kind) {
+        currentProblem = { kind: p.kind, label: p.label, since: Date.now(), notified: 0, lastNotify: 0 };
+        addLog(`সমস্যা ধরা পড়েছে (${p.kind}) — ৫ মিনিট দেখা হচ্ছে, ঠিক না হলে নোটিফিকেশন যাবে`);
+        return;
+    }
+    const now = Date.now();
+    if (now - currentProblem.since >= ALERT_GRACE_MS
+        && currentProblem.notified < ALERT_MAX
+        && now - currentProblem.lastNotify >= ALERT_REPEAT_MS) {
+        currentProblem.notified++;
+        currentProblem.lastNotify = now;
+        const mins = Math.floor((now - currentProblem.since) / 60000);
+        await sendNotify(`⚠️ Messenger Keeper: ${currentProblem.label}\n${mins} মিনিট ধরে ঠিক হচ্ছে না। (${currentProblem.notified}/${ALERT_MAX})`);
+        addLog(`সমস্যার নোটিফিকেশন পাঠানো হয়েছে (${currentProblem.notified}/${ALERT_MAX})`);
+    }
+}
+setInterval(() => { checkProblems().catch(() => {}); }, 30 * 1000);
+
+// M-এর Firebase ডাটাবেজে হিসাব (রিস্টার্টেও থাকবে)
+// FIREBASE_CRED_JSON: M-এর Render env থেকে সার্ভিস অ্যাকাউন্ট JSON কপি করে
+// এই সার্ভিসের env-এ বসাতে হবে; FIREBASE_DB_URL ডিফল্ট M-এরটাই।
+// না বসানো থাকলে শুধু লোকাল ফাইলে হিসাব থাকবে (আগের মতো)।
+let fbDb = null;
+function initFirebase() {
+    const raw = (process.env.FIREBASE_CRED_JSON || '').trim();
+    if (!raw) { addLog('Firebase বসানো নেই — হিসাব শুধু লোকাল ফাইলে থাকবে'); return; }
+    try {
+        const admin = require('firebase-admin');
+        const cred = JSON.parse(raw);
+        admin.initializeApp({
+            credential: admin.credential.cert(cred),
+            databaseURL: (process.env.FIREBASE_DB_URL || 'https://menarul-681a0-default-rtdb.firebaseio.com').replace(/\/$/, ''),
+        });
+        fbDb = admin.database();
+        addLog('Firebase ডাটাবেজে যুক্ত হয়েছে — হিসাব ক্লাউডে থাকবে');
+    } catch (e) {
+        addLog(`Firebase যুক্ত হয়নি: ${e.message} — হিসাব শুধু লোকাল ফাইলে থাকবে`);
+        fbDb = null;
+    }
+}
+async function fbSaveHistory() {
+    if (!fbDb) return;
+    try { await fbDb.ref('messenger_keeper/presence_history').set(history.slice(0, 50)); } catch (e) {}
+}
+async function fbLoadHistory() {
+    if (!fbDb) return;
+    try {
+        const snap = await fbDb.ref('messenger_keeper/presence_history').once('value');
+        const h = snap.val();
+        if (Array.isArray(h) && h.length) history = h.filter((x) => x && x.onlineAt && x.offlineAt);
+    } catch (e) {}
+}
+async function fbSaveStatus() {
+    if (!fbDb) return;
+    try {
+        await fbDb.ref('messenger_keeper/status').set({
+            accountName: accountName || null,
+            userId: userId || null,
+            online: !!(loggedIn && mqttAlive),
+            onlineSince: sessionStart ? new Date(sessionStart).toISOString() : null,
+            lastEventAt,
+            updatedAt: new Date().toISOString(),
+        });
+    } catch (e) {}
+}
+
 function nowTime() {
     return new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Dhaka' });
 }
@@ -65,6 +192,7 @@ function fmtDur(sec) {
 
 function saveHistory() {
     try { fs.writeFileSync(HISTORY_FILE, JSON.stringify(history.slice(0, 50))); } catch (e) {}
+    fbSaveHistory();
 }
 
 function loadHistory() {
@@ -81,6 +209,7 @@ function beginSession() {
     sessionStart = Date.now();
     if (offlineGraceTimer) { clearTimeout(offlineGraceTimer); offlineGraceTimer = null; }
     addLog(`অনলাইন শুরু — ${fmtTime(sessionStart)}`);
+    fbSaveStatus();
 }
 
 function endSession(reason) {
@@ -92,6 +221,7 @@ function endSession(reason) {
     saveHistory();
     addLog(`অফলাইন গেছে (${reason}) — অনলাইন ছিল ${fmtDur(dur)}`);
     sessionStart = null;
+    fbSaveStatus();
 }
 
 // MQTT ছুটলে সাথে সাথে অফলাইন ধরো না — ৬০ সেকেন্ড দেখো; ফিরে এলে সেশন চলবে
@@ -141,17 +271,6 @@ function toAppState(raw) {
         });
     }
     return out;
-}
-
-function saveCookiesToFile(cookies) {
-    try {
-        fs.writeFileSync(COOKIES_FILE, JSON.stringify(cookies, null, 2));
-        cookiesPresent = true;
-        return true;
-    } catch (e) {
-        addLog(`কুকি সেভ হয়নি: ${e.message}`);
-        return false;
-    }
 }
 
 // ---------- FCA লগইন ----------
@@ -208,7 +327,22 @@ function startListener() {
             mqttAlive = true;
             lastEventAt = nowTime();
             if (!sessionStart) beginSession();
-            // ইচ্ছে করেই কোনো রিপ্লাই নেই — Keeper শুধু অনলাইন রাখে
+            // কেউ "hi" লিখলে "halo" বলবে (প্রতি চ্যাটে ৩০ সেকেন্ডে ১ বার)
+            try {
+                if (event && event.type === 'message' && event.body
+                    && String(event.body).trim().toLowerCase() === 'hi'
+                    && event.senderID && String(event.senderID) !== String(userId)) {
+                    const tid = event.threadID;
+                    const now = Date.now();
+                    if (!hiCooldown.has(tid) || now - hiCooldown.get(tid) >= 30000) {
+                        hiCooldown.set(tid, now);
+                        api.sendMessage('halo', tid, (err) => {
+                            if (err) addLog(`halo পাঠানো যায়নি: ${errDetail(err)}`);
+                            else addLog(`halo পাঠানো হয়েছে (${tid})`);
+                        });
+                    }
+                }
+            } catch (e) {}
         });
         mqttAlive = true;
         if (!sessionStart) beginSession();
@@ -370,6 +504,7 @@ app.get('/', (req, res) => {
             <p><strong>কুকি:</strong> ${cookieSrc}</p>
             <p><strong>কুকির অবস্থা:</strong> ${cookieStatus}</p>
             <p><strong>MQTT কানেকশন:</strong> ${mqttAlive ? 'চালু ✅ — অনলাইন দেখাচ্ছে' : 'বন্ধ ❌'}</p>
+            <p><strong>নোটিফিকেশন:</strong> ${M_NOTIFY_KEY ? 'চালু ✅ — সমস্যা/রিস্টার্ট হলে Telegram-এ খবর যাবে' : 'বন্ধ — M_NOTIFY_KEY বসানো নেই'}</p>
             <p><strong>এখন:</strong> ${sessionStart ? `অনলাইন ✅ — ${fmtTime(sessionStart)} থেকে, ${fmtDur((Date.now() - sessionStart) / 1000)} ধরে` : 'অফলাইন ❌'}</p>
             <p><strong>শেষ ইভেন্ট:</strong> ${lastEventAt}</p>
             <p><strong>শেষ লগইন চেষ্টা:</strong> ${lastLoginAt} (${loginAttempts} বার)</p>
@@ -387,18 +522,6 @@ app.get('/', (req, res) => {
         </div>
 
         <div class="card">
-            <h3>🍪 কুকি বসাও</h3>
-            <p>Yandex + Cookie-Editor দিয়ে facebook.com-এর কুকি Export (JSON) এখানে পেস্ট করো। এটা শুধু পরীক্ষার জন্য — স্থায়ীভাবে Render env-এ MESSENGER_COOKIES বসাও, কারণ রিস্টার্টে ফাইলের কুকি মুছে যায়।</p>
-            <form method="POST" action="/save-cookies">
-                <textarea name="cookies" placeholder='[{"name":"c_user","value":"...","domain":".facebook.com","path":"/"}, ...]'></textarea>
-                <button type="submit" class="btn-go">কুকি সেভ করো</button>
-            </form>
-            <form method="POST" action="/refresh-now" style="display:inline;">
-                <button type="submit" class="btn-refresh">এখনই লগইন চেষ্টা করো</button>
-            </form>
-        </div>
-
-        <div class="card">
             <h3>Live Activity Logs</h3>
             <div class="log-box">
                 ${logs.map((l) => `<div>${l}</div>`).join('')}
@@ -407,31 +530,6 @@ app.get('/', (req, res) => {
     </body>
     </html>
     `);
-});
-
-// কুকি সেভ করা (প্যানেল থেকে পেস্ট) — সেভ হলে সাথে সাথে লগইন চেষ্টা
-app.post('/save-cookies', async (req, res) => {
-    const raw = String(req.body.cookies || '').trim();
-    if (!raw) return res.redirect('/');
-    try {
-        const arr = JSON.parse(raw);
-        if (!Array.isArray(arr) || !arr.length) throw new Error('খালি array');
-        saveCookiesToFile(arr);
-        addLog(`${arr.length}টি কুকি প্যানেল থেকে সেভ হয়েছে — লগইন চেষ্টা হচ্ছে`);
-        scheduleLogin(1000);
-    } catch (e) {
-        addLog(`কুকি সেভ হয়নি — JSON array ঠিক আছে কি না দেখো: ${e.message}`);
-    }
-    res.redirect('/');
-});
-
-// এখনই লগইন চেষ্টা করা — লগইন থাকলে কিছু করবে না (সেশন ভাঙবে না)
-app.post('/refresh-now', (req, res) => {
-    if (!loggedIn) {
-        addLog('এখনই লগইন চেষ্টা করা হচ্ছে...');
-        scheduleLogin(1000);
-    }
-    res.redirect('/');
 });
 
 // UptimeRobot / Render health-check এন্ডপয়েন্ট
@@ -460,8 +558,13 @@ app.get('/ping', (req, res) => {
 });
 
 app.listen(PORT, () => {
+    initFirebase();
     loadHistory();
+    fbLoadHistory().then(() => {
+        if (history.length) addLog(`Firebase থেকে ${history.length}টি পুরনো সেশন লোড হয়েছে`);
+    });
     addLog(`সার্ভার চালু হয়েছে পোর্ট ${PORT}-এ (FCA মোড)`);
+    sendNotify('🔄 Messenger Keeper সার্ভার রিস্টার্ট হয়েছে — লগইন চেষ্টা চলছে।');
     // লগইন ব্যর্থ হলেও সার্ভার চালু থাকবে — attemptLogin নিজে retry করবে
     scheduleLogin(2000);
 });

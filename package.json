@@ -1,1 +1,1 @@
-{"dependencies":{"@eryxenx/fca":"^1.3.3","express":"^4.18.2"},"engines":{"node":">=20"},"main":"server.js","name":"messenger-online-keeper","scripts":{"start":"node server.js"},"version":"2.0.0"}
+{"dependencies":{"@eryxenx/fca":"^1.3.3","express":"^4.18.2","firebase-admin":"^13.0.0"},"engines":{"node":">=20"},"main":"server.js","name":"messenger-online-keeper","scripts":{"start":"node server.js"},"version":"2.1.0"}
