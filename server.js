@@ -79,18 +79,44 @@ function saveCookiesToFile(cookies) {
     }
 }
 
+// Cookie-Editor-এর Export Puppeteer-এর মতো নয় — sameSite "no_restriction" /
+// "unspecified" আর expirationDate / storeId / hostOnly-এর মতো বাড়তি ফিল্ড CDP
+// নেয় না, আর একটা খারাপ কুকি থাকলে পুরো setCookie ফেল করে। তাই শুধু
+// Puppeteer-এর ফিল্ড রেখে, একটা একটা করে বসাও — একটা নষ্ট হলে বাকিগুলো বসবে।
+function sanitizeCookie(c) {
+    const out = {};
+    if (typeof c.name === 'string') out.name = c.name;
+    if (typeof c.value === 'string') out.value = c.value;
+    if (typeof c.domain === 'string') out.domain = c.domain;
+    if (typeof c.path === 'string') out.path = c.path;
+    const exp = (typeof c.expires === 'number') ? c.expires : c.expirationDate;
+    if (typeof exp === 'number') out.expires = exp;
+    if (typeof c.httpOnly === 'boolean') out.httpOnly = c.httpOnly;
+    if (typeof c.secure === 'boolean') out.secure = c.secure;
+    const map = { no_restriction: 'None', none: 'None', lax: 'Lax', strict: 'Strict' };
+    const ss = map[String(c.sameSite || '').toLowerCase()];
+    if (ss && (ss !== 'None' || out.secure)) out.sameSite = ss;
+    return out;
+}
+
 async function applyCookies() {
     const cookies = readCookies();
     if (!cookies.length || !page) return 0;
-    try {
-        await page.setCookie(...cookies);
-        cookiesPresent = true;
-        addLog(`${cookies.length}টি কুকি বসানো হয়েছে`);
-        return cookies.length;
-    } catch (e) {
-        addLog(`কুকি বসানো যায়নি: ${e.message}`);
-        return 0;
+    let ok = 0, bad = 0;
+    for (const c of cookies) {
+        try {
+            await page.setCookie(sanitizeCookie(c));
+            ok++;
+        } catch (e) {
+            bad++;
+            addLog(`কুকি বসানো যায়নি (${c.name || '?'}): ${e.message}`);
+        }
     }
+    if (ok) {
+        cookiesPresent = true;
+        addLog(`${ok}টি কুকি বসানো হয়েছে${bad ? `, ${bad}টি বসেনি` : ''}`);
+    }
+    return ok;
 }
 
 // ---------- ইমেইল + পাসওয়ার্ড ----------
