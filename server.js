@@ -27,6 +27,9 @@ let lastKeepAliveTime = 'এখনো হয়নি';
 let loginStatus = 'জানা নেই';
 let loginName = '';
 let cookiesPresent = false;
+// কুকির শেষ ফলাফল — প্যানেল + /ping-এ পরিষ্কার বাংলায় দেখাবে: কুকি আছে কি না,
+// বসানো গেছে কি না, লগইন হয়েছে কি না, না হলে কারণ কী।
+let lastCookieResult = 'কুকি দেওয়া হয়নি — লগইন হবে না';
 let logs = [];
 
 function addLog(msg) {
@@ -101,20 +104,33 @@ function sanitizeCookie(c) {
 
 async function applyCookies() {
     const cookies = readCookies();
-    if (!cookies.length || !page) return 0;
-    let ok = 0, bad = 0;
+    if (!cookies.length) {
+        lastCookieResult = 'কুকি নেই — প্যানেল বা Render env-এ কুকি বসাও, নইলে লগইন হবে না';
+        return 0;
+    }
+    if (!page) {
+        lastCookieResult = 'ব্রাউজার চালু হয়নি — কুকি বসানো যায়নি';
+        return 0;
+    }
+    let ok = 0, bad = 0, lastErr = '';
     for (const c of cookies) {
         try {
             await page.setCookie(sanitizeCookie(c));
             ok++;
         } catch (e) {
             bad++;
+            lastErr = `${c.name || '?'}: ${e.message}`;
             addLog(`কুকি বসানো যায়নি (${c.name || '?'}): ${e.message}`);
         }
     }
     if (ok) {
         cookiesPresent = true;
+        lastCookieResult = bad
+            ? `${ok}টি কুকি বসেছে, ${bad}টি বসেনি — শেষ এরর: ${lastErr}`
+            : `${ok}টি কুকি ঠিকভাবে বসানো হয়েছে ✅ — লগইন চেক চলছে...`;
         addLog(`${ok}টি কুকি বসানো হয়েছে${bad ? `, ${bad}টি বসেনি` : ''}`);
+    } else {
+        lastCookieResult = `কুকি বসানো যায়নি ❌ — শেষ এরর: ${lastErr}`;
     }
     return ok;
 }
@@ -159,10 +175,17 @@ async function refreshLoginStatus() {
     const ok = await checkLoggedIn();
     loginStatus = ok ? 'লগইন আছে ✅' : 'লগইন নেই ❌';
     if (ok) {
+        lastCookieResult = 'কুকি কাজ করছে ✅ — লগইন আছে';
         try {
             const cookies = await page.cookies();
             if (cookies.length) saveCookiesToFile(cookies);
         } catch (e) {}
+    } else if (cookiesPresent) {
+        // কুকি বসানো হয়েছিল কিন্তু Facebook লগইন মানেনি — কারণটা আলাদা করে বলো
+        let url = '';
+        try { url = page.url() || ''; } catch (e) {}
+        if (/checkpoint/i.test(url)) lastCookieResult = 'কুকি বসেছে কিন্তু Facebook checkpoint চাইছে ❌ — ফোনে Facebook খুলে কোড দিয়ে ভেরিফাই করো';
+        else lastCookieResult = 'কুকি বসানো হয়েছে কিন্তু Facebook লগইন মানেনি ❌ — অ্যাকাউন্ট লক / কুকির মেয়াদ শেষ হতে পারে; নতুন কুকি বসাও';
     }
     return ok;
 }
@@ -312,7 +335,7 @@ setInterval(async () => {
     } catch (err) {
         addLog(`Keep-Alive সতর্কতা: ${err.message}`);
         // সেশন বন্ধ হয়ে গেলে শুধু লগ নয় — ব্রাউজার রিসেট করে আবার চালু করো,
-        // নাহলে ১০ সেকেন্ডের রিফ্রেশও মরা পেজেই চেষ্টা করতে থাকবে
+        // নাহলে ৫ মিনিটের রিফ্রেশও মরা পেজেই চেষ্টা করতে থাকবে
         if (/Session closed|Target closed|Protocol error|disconnected/i.test(err.message)) {
             if (browser) await browser.close().catch(() => {});
             browser = null;
@@ -322,19 +345,19 @@ setInterval(async () => {
     }
 }, 2 * 60 * 1000);
 
-// প্রতি ১০ সেকেন্ড পর পর লাস্ট ভিজিট করা লিংকে ঢোকা (10 * 1000 ms)
-// পেজ লোড ১০ সেকেন্ডের বেশি নিলে পরের রিফ্রেশ আগেরটার উপর উঠবে না — গার্ড।
+// প্রতি ৫ মিনিট পর পর লাস্ট ভিজিট করা লিংকে ঢোকা (5 * 60 * 1000 ms)
+// পেজ লোড ৫ মিনিটের বেশি নিলে পরের রিফ্রেশ আগেরটার উপর উঠবে না — গার্ড।
 let refreshing = false;
 setInterval(async () => {
     if (refreshing) return;
     refreshing = true;
     try {
-        addLog('১০ সেকেন্ড পূর্ণ হয়েছে — লাস্ট Messenger লিংক রিফ্রেশ করা হচ্ছে...');
+        addLog('৫ মিনিট পূর্ণ হয়েছে — লাস্ট Messenger লিংক রিফ্রেশ করা হচ্ছে...');
         await visitUrl(lastVisitedUrl);
     } finally {
         refreshing = false;
     }
-}, 10 * 1000);
+}, 5 * 60 * 1000);
 
 // ওয়েব ড্যাশবোর্ড
 app.get('/', (req, res) => {
@@ -370,10 +393,11 @@ app.get('/', (req, res) => {
         <div class="card">
             <p><strong>লগইন:</strong> ${loginStatus}</p>
             <p><strong>কুকি:</strong> ${cookieSrc}</p>
+            <p><strong>কুকির অবস্থা:</strong> ${lastCookieResult}</p>
             <p><strong>ইমেইল+পাসওয়ার্ড:</strong> ${loginSrc}</p>
             <p><strong>Saved Session:</strong> ${hasSession ? 'Saved & Active ✅' : 'Not Saved ❌'}</p>
             <p><strong>Last Link:</strong> <a href="${lastVisitedUrl}" target="_blank" style="color:#38bdf8;">${lastVisitedUrl}</a></p>
-            <p><strong>Last Refresh:</strong> ${lastRefreshTime} (প্রতি ১০ সেকেন্ড পর পর)</p>
+            <p><strong>Last Refresh:</strong> ${lastRefreshTime} (প্রতি ৫ মিনিট পর পর)</p>
             <p><strong>Last Keep-Alive:</strong> ${lastKeepAliveTime} (প্রতি ২ মিনিট পর পর)</p>
             <p><a href="/screenshot" target="_blank" style="color:#38bdf8;">📸 এখনকার স্ক্রিনশট দেখো</a> — লগইন হয়েছে কি না, সবুজ ডট দেখাচ্ছে কি না, এখানেই দেখা যাবে।</p>
         </div>
@@ -392,7 +416,7 @@ app.get('/', (req, res) => {
 
         <div class="card">
             <form method="POST" action="/browse">
-                <label><strong>Messenger / Chat লিংক দিন (লাস্ট লিংক হিসেবে সেভ হবে ও ১০ সেকেন্ড পর পর ঢুকবে):</strong></label>
+                <label><strong>Messenger / Chat লিংক দিন (লাস্ট লিংক হিসেবে সেভ হবে ও ৫ মিনিট পর পর ঢুকবে):</strong></label>
                 <input type="url" name="url" placeholder="https://www.messenger.com/t/..." required value="${lastVisitedUrl}">
                 <button type="submit" class="btn-go">লিংক সেট ও ব্রাউজ করুন</button>
             </form>
@@ -496,6 +520,7 @@ app.get('/ping', (req, res) => {
         status: 'online',
         loggedIn: loginStatus,
         cookiesPresent,
+        cookieStatus: lastCookieResult,
         desktopSite: true,
         lastVisitedUrl,
         lastRefreshTime,
