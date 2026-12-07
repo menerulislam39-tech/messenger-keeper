@@ -23,6 +23,7 @@ let loginInProgress = false;
 let listenFailures = 0;
 let userId = '';
 let mqttAlive = false;
+let e2eeAlive = false; // এনক্রিপ্ট করা (E2EE) চ্যাটের সকেট — না থাকলে ওই চ্যাটের মেসেজ আসে না
 let lastEventAt = 'এখনো না';
 let lastLoginAt = 'এখনো না';
 let lastError = '';
@@ -301,13 +302,36 @@ function errDetail(err) {
 // আবার লিসেন করো; ৩ বার পর পর ফেল করলেই পুরো লগইন। (FCA নিজেও
 // autoReconnect করে — প্রতিটা এররে নতুন লগইন করলে নতুন কানেকশন
 // পুরনোটাকে তাড়িয়ে দেয়, আর লুপ চলতে থাকে।)
-function startListener() {
+//
+// E2EE (গুরুত্বপূর্ণ): Messenger-এর চ্যাট এখন এনক্রিপ্ট করা (E2EE)।
+// এনক্রিপ্ট করা চ্যাটের মেসেজ MQTT-তে আসে না — FCA-তে E2EE সকেট
+// নিজে চালু করতে হয় (api._connectE2EEAndMerge), নইলে "hi" পৌঁছায়ই
+// না আর "halo" যায় না। এই ফাংশন আগে E2EE যুক্ত করে, তারপর শোনা
+// শুরু করে; E2EE না হলে পুরনো MQTT পথেই শুনবে (fallback)।
+async function startListener() {
     if (!api) return;
     try {
         if (typeof stopListening === 'function') {
             try { stopListening(); } catch (e) {}
         }
-        stopListening = api.listenMqtt((err, event) => {
+        stopListening = null;
+        if (typeof api._connectE2EEAndMerge === 'function') {
+            try {
+                addLog('E2EE যুক্ত হচ্ছে — এনক্রিপ্ট করা চ্যাটের জন্য…');
+                await api._connectE2EEAndMerge();
+            } catch (e) {
+                addLog(`E2EE যুক্ত হয়নি: ${errDetail(e)} — শুধু MQTT দিয়ে শোনা হবে`);
+            }
+        } else if (typeof api.connectE2EE === 'function') {
+            try { await api.connectE2EE(); } catch (e) {
+                addLog(`E2EE যুক্ত হয়নি: ${errDetail(e)} — শুধু MQTT দিয়ে শোনা হবে`);
+            }
+        }
+        e2eeAlive = !!(api.e2ee && typeof api.e2ee.isConnected === 'function' && api.e2ee.isConnected());
+        addLog(e2eeAlive
+            ? 'E2EE চালু ✅ — এনক্রিপ্ট করা চ্যাটের মেসেজও আসবে'
+            : 'E2EE চালু হয়নি ⚠️ — এনক্রিপ্ট করা চ্যাটের মেসেজ আসবে না');
+        const listener = api.listenMqtt((err, event) => {
             if (err) {
                 mqttAlive = false;
                 listenFailures++;
@@ -344,6 +368,12 @@ function startListener() {
                 }
             } catch (e) {}
         });
+        // listenMqtt ফাংশন ফেরত দেয়; E2EE মার্জ হলে (listenE2EE) এমিটার
+        // ফেরত দেয় যার stopListening মেথড আছে — দুটোই সামলাও।
+        if (typeof listener === 'function') stopListening = listener;
+        else if (listener && typeof listener.stopListening === 'function') {
+            stopListening = () => { try { listener.stopListening(); } catch (e) {} };
+        }
         mqttAlive = true;
         if (!sessionStart) beginSession();
     } catch (e) {
@@ -422,7 +452,7 @@ async function attemptLogin() {
             mqttAlive = true;
             lastError = '';
             cookieStatus = 'কুকি কাজ করছে ✅ — লগইন আছে';
-            addLog(`Messenger-এ লগইন আছে ✅ — সবুজ অনলাইন দেখাবে (ID: ${userId})`);
+            addLog(`Messenger-এ লগইন আছে ✅ (ID: ${userId})`);
             // সেশন রিফ্রেশ হলে নতুন কুকি ফাইলে সেভ হবে (Render রিস্টার্টে ফাইল মুছে
             // যায় — স্থায়ী কুকি Render env-এই রাখতে হবে)
             try {
@@ -504,6 +534,7 @@ app.get('/', (req, res) => {
             <p><strong>কুকি:</strong> ${cookieSrc}</p>
             <p><strong>কুকির অবস্থা:</strong> ${cookieStatus}</p>
             <p><strong>MQTT কানেকশন:</strong> ${mqttAlive ? 'চালু ✅ — অনলাইন দেখাচ্ছে' : 'বন্ধ ❌'}</p>
+            <p><strong>এনক্রিপ্ট করা চ্যাট (E2EE):</strong> ${e2eeAlive ? 'চালু ✅ — এনক্রিপ্ট করা চ্যাটের মেসেজও আসবে' : 'বন্ধ ⚠️ — এনক্রিপ্ট করা চ্যাটের মেসেজ আসবে না'}</p>
             <p><strong>নোটিফিকেশন:</strong> ${M_NOTIFY_KEY ? 'চালু ✅ — সমস্যা/রিস্টার্ট হলে Telegram-এ খবর যাবে' : 'বন্ধ — M_NOTIFY_KEY বসানো নেই'}</p>
             <p><strong>এখন:</strong> ${sessionStart ? `অনলাইন ✅ — ${fmtTime(sessionStart)} থেকে, ${fmtDur((Date.now() - sessionStart) / 1000)} ধরে` : 'অফলাইন ❌'}</p>
             <p><strong>শেষ ইভেন্ট:</strong> ${lastEventAt}</p>
@@ -541,6 +572,7 @@ app.get('/ping', (req, res) => {
         loggedIn: loggedIn ? 'লগইন আছে ✅' : 'লগইন নেই ❌',
         userId: userId || null,
         mqttAlive,
+        e2eeConnected: e2eeAlive,
         cookiesPresent,
         cookieStatus,
         onlineSince: sessionStart ? new Date(sessionStart).toISOString() : null,
