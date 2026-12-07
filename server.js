@@ -303,35 +303,19 @@ function errDetail(err) {
 // autoReconnect করে — প্রতিটা এররে নতুন লগইন করলে নতুন কানেকশন
 // পুরনোটাকে তাড়িয়ে দেয়, আর লুপ চলতে থাকে।)
 //
-// E2EE (গুরুত্বপূর্ণ): Messenger-এর চ্যাট এখন এনক্রিপ্ট করা (E2EE)।
-// এনক্রিপ্ট করা চ্যাটের মেসেজ MQTT-তে আসে না — FCA-তে E2EE সকেট
-// নিজে চালু করতে হয় (api._connectE2EEAndMerge), নইলে "hi" পৌঁছায়ই
-// না আর "halo" যায় না। এই ফাংশন আগে E2EE যুক্ত করে, তারপর শোনা
-// শুরু করে; E2EE না হলে পুরনো MQTT পথেই শুনবে (fallback)।
-async function startListener() {
+// ⚠️ E2EE চেষ্টা (v2.2.0) বাতিল: E2EE সকেট যুক্ত করতে গেলেই Facebook
+// সেশন বন্ধ করে দিত (Listener এরর account_inactive/login_blocked),
+// ৫০ সেকেন্ড পর পর লগইন লুপ হতো — অ্যাকাউন্ট লক হওয়ার ঝুঁকি।
+// তাই আবার শুধু MQTT পথে শোনা হচ্ছে (v2.1-এর মতো, স্থিতিশীল)।
+// এনক্রিপ্ট করা চ্যাটের "hi" তাই এখনো আসবে না — উপায় আলাদা করে
+// খুঁজতে হবে, লাইভ অ্যাকাউন্ট ঝুঁকিতে ফেলে নয়।
+function startListener() {
     if (!api) return;
     try {
         if (typeof stopListening === 'function') {
             try { stopListening(); } catch (e) {}
         }
-        stopListening = null;
-        if (typeof api._connectE2EEAndMerge === 'function') {
-            try {
-                addLog('E2EE যুক্ত হচ্ছে — এনক্রিপ্ট করা চ্যাটের জন্য…');
-                await api._connectE2EEAndMerge();
-            } catch (e) {
-                addLog(`E2EE যুক্ত হয়নি: ${errDetail(e)} — শুধু MQTT দিয়ে শোনা হবে`);
-            }
-        } else if (typeof api.connectE2EE === 'function') {
-            try { await api.connectE2EE(); } catch (e) {
-                addLog(`E2EE যুক্ত হয়নি: ${errDetail(e)} — শুধু MQTT দিয়ে শোনা হবে`);
-            }
-        }
-        e2eeAlive = !!(api.e2ee && typeof api.e2ee.isConnected === 'function' && api.e2ee.isConnected());
-        addLog(e2eeAlive
-            ? 'E2EE চালু ✅ — এনক্রিপ্ট করা চ্যাটের মেসেজও আসবে'
-            : 'E2EE চালু হয়নি ⚠️ — এনক্রিপ্ট করা চ্যাটের মেসেজ আসবে না');
-        const listener = api.listenMqtt((err, event) => {
+        stopListening = api.listenMqtt((err, event) => {
             if (err) {
                 mqttAlive = false;
                 listenFailures++;
@@ -368,12 +352,6 @@ async function startListener() {
                 }
             } catch (e) {}
         });
-        // listenMqtt ফাংশন ফেরত দেয়; E2EE মার্জ হলে (listenE2EE) এমিটার
-        // ফেরত দেয় যার stopListening মেথড আছে — দুটোই সামলাও।
-        if (typeof listener === 'function') stopListening = listener;
-        else if (listener && typeof listener.stopListening === 'function') {
-            stopListening = () => { try { listener.stopListening(); } catch (e) {} };
-        }
         mqttAlive = true;
         if (!sessionStart) beginSession();
     } catch (e) {
