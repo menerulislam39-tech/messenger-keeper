@@ -1,1 +1,1 @@
-{"dependencies":{"@eryxenx/fca":"^1.3.3","express":"^4.18.2","firebase-admin":"^13.0.0"},"engines":{"node":">=20"},"main":"server.js","name":"messenger-online-keeper","scripts":{"start":"node server.js"},"version":"2.2.1"}
+{"dependencies":{"@eryxenx/fca":"1.3.5","express":"^4.18.2","firebase-admin":"^13.0.0"},"engines":{"node":">=20"},"main":"server.js","name":"messenger-online-keeper","scripts":{"postinstall":"node scripts/patch-fca-presence.js","start":"node server.js"},"version":"2.3.0"}
