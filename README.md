@@ -1,54 +1,56 @@
-# 🟢 Messenger Online Keeper
+# 🟢 Messenger Online Keeper (FCA v2)
 
-Messenger সবসময় অনলাইন রাখে — W যেমন WhatsApp-এ presence পাঠায়,
-এটা তেমনই Messenger ওয়েবে ডেস্কটপ ব্রাউজার খোলা রেখে প্রতি ২ মিনিটে
-হালকা নাড়াচাড়া করে, ৩০ মিনিটে রিফ্রেশ করে। সবুজ Active ডট দেখাবে।
+Messenger সবসময় অনলাইন রাখে — ব্রাউজার নয়, Facebook Chat API (FCA)
+দিয়ে সরাসরি Messenger-এর MQTT কানেকশনে ঢোকে, `online: true` দিয়ে
+সবুজ Active ডট দেখায়। Goat-Bot-V2-এর মতো একই পদ্ধতি, কিন্তু শুধু
+অনলাইন রাখার ছোট, পরিষ্কার কোড — কোনো কমান্ড নেই, কোনো মেসেজ পাঠায়
+না, শুধু প্রেজেন্স ধরে রাখে।
 
-## লগইন — দুটো পথ (কুকি-ই ভরসা)
+## লগইন — কুকি-ই একমাত্র পথ
 
-### ১. কুকি (সবচেয়ে ভালো)
-- `cookies.json` — `cookies.example.json` দেখে বানাও, আসল মান বসাও।
-  **আসল কুকি কখনো Git-এ যাবে না** — `.gitignore`-এ আছে।
-- Render-এ চালাতে `MESSENGER_COOKIES` env var-এ পুরো JSON array বসাও
-  (env var-ই Render-এর পথ; ফাইল শুধু লোকাল চালানোর জন্য)।
-- প্যানেল থেকেও কুকি পেস্ট করা যায় (🍪 কুকি বসাও) — সেভ হলে ব্রাউজার
-  আবার চালু হয়ে কুকি দিয়ে ঢুকবে।
+- `MESSENGER_COOKIES` env var-এ facebook.com-এর কুকির পুরো JSON array
+  বসাও (Render-এর Environment-এ)। **আসল কুকি কখনো Git-এ যাবে না,
+  চ্যাটেও পাঠিও না।**
+- প্যানেল থেকেও কুকি পেস্ট করা যায় (🍪 কুকি বসাও) — তবে সেটা শুধু
+  পরীক্ষার জন্য; Render রিস্টার্টে ফাইলের কুকি মুছে যায়, তাই env-ই
+  স্থায়ী পথ।
 - কুকি পাবার উপায়: লগইন করা ব্রাউজারে Cookie-Editor এক্সটেনশন দিয়ে
   facebook.com-এর কুকি Export করো। Android-এ Chrome-এ এক্সটেনশন চলে
   না — Yandex Browser (Play Store) নামাও, Chrome Web Store থেকে
   Cookie-Editor যোগ করো, তারপর facebook.com খুলে Export করো।
   (Kiwi Browser আর নেই — ২০২৫-এ বন্ধ হয়ে গেছে, নামিও না।)
-  দরকারি কুকি: `c_user`, `xs`, `sb`, `datr`।
+  দরকারি কুকি: `c_user`, `xs`, `datr` (আর `sb`, `fr` থাকলে ভালো)।
+- ইমেইল+পাসওয়ার্ড লগইন এই সংস্করণে নেই — Facebook পাসওয়ার্ড লগইনে
+  কোড (checkpoint) চায়, বট একা সেটা পারবে না। কুকি-ই ব্যবহার করো।
 
-### ২. ইমেইল + পাসওয়ার্ড (ব্যাকআপ)
-- `login.json` — `login.example.json` দেখে বানাও। আসল পাসওয়ার্ড
-  কখনো Git-এ যাবে না — `.gitignore`-এ আছে।
-- Render-এ চালাতে `MESSENGER_EMAIL` + `MESSENGER_PASSWORD` env var বসাও।
-- ⚠️ সতর্কতা: Facebook Render-এর IP থেকে পাসওয়ার্ড লগইনে অনেক সময়
-  কোড (checkpoint) চায় — কোড ছাড়া বট আটকে যাবে, লগইন হবে না।
-  বারবার চেষ্টা করলে অ্যাকাউন্ট লকও হতে পারে। তাই কুকি-ই ব্যবহার করো।
+## কীভাবে অনলাইন থাকে
 
-## চালু করার ধাপ
-
-১. GitHub-এ খালি repo বানাও: `menerulislam39-tech/messenger-keeper`
-২. এই কোড আপলোড করো
-৩. Render-এ New → Blueprint → repo সিলেক্ট করো (render.yaml থেকে
-   `messenger-keeper` সার্ভিস বানাবে)
-৪. Render-এ সার্ভিসের Environment-এ বসাও:
-   - `MESSENGER_COOKIES` — কুকির JSON array (সবচেয়ে ভালো), অথবা
-   - `MESSENGER_EMAIL` + `MESSENGER_PASSWORD`
-   (মানগুলো কাউকে দিও না, চ্যাটে পাঠিও না)
-৫. প্যানেল খুলে দেখো: লগইন আছে কি না, আর 📸 স্ক্রিনশটে সবুজ ডট দেখা
-   যাচ্ছে কি না। লগইন না থাকলে প্যানেলের 🍪 কুকি বসাও-তে পেস্ট করো।
+- FCA `online: true` + MQTT লিসেনার — Messenger অ্যাপের মতো সরাসরি
+  কানেক্ট হয়ে থাকে; কানেকশন ছুটে গেলে নিজে আবার লগইন করে
+  (autoReconnect + ১ মিনিটের watchdog)।
+- Render ফ্রি সার্ভিস ১৫ মিনিট নীরব থাকলে ঘুমায় — UptimeRobot
+  ৫ মিনিট পর পর `/ping`-এ পিং করে জাগিয়ে রাখে।
+- লগইন ব্যর্থ হলে সার্ভার ক্র্যাশ করে না — বিরতি বাড়িয়ে আবার চেষ্টা
+  করে (৩০ সেকেন্ড → ১ → ২ → ৫ মিনিট)।
 
 ## প্যানেল
 
-- `/` — স্ট্যাটাস, কুকি পেস্ট, লিংক সেট, রিফ্রেশ, সেশন ডিলিট, লগ
-- `/screenshot` — এখনকার স্ক্রিনশট (লগইন হয়েছে কি না দেখা যায়)
-- `/ping` — JSON স্ট্যাটাস (Render health check)
+- `/` — স্ট্যাটাস (লগইন, কুকি, MQTT), কুকি পেস্ট, এখনই লগইন চেষ্টা, লগ
+- `/ping` — JSON স্ট্যাটাস (Render health check + UptimeRobot)
+
+FCA-তে ব্রাউজার নেই, তাই স্ক্রিনশট নেই — স্ট্যাটাস + লগেই সব দেখা যায়।
+
+## সীমা (সত্য কথা)
+
+- অ্যাকাউন্ট লক / checkpoint থাকলে লগইন হবে না — আগে Facebook
+  অ্যাপে আনলক করো, তারপর নতুন কুকি বসাও।
+- Facebook যেকোনো সময় চেকপয়েন্ট/ব্যান দিতে পারে — FCA অফিসিয়াল
+  API নয়। কুকি = পাসওয়ার্ডের মতো, কাউকে দিও না।
+- পাসওয়ার্ড বদলালে বা "সব সেশন লগআউট" করলে সব কুকি মরে যায় —
+  নতুন Export লাগবে।
 
 ## ফাইল
 
-- `server.js` — Express + puppeteer-core + @sparticuz/chromium
-- `cookies.example.json` / `login.example.json` — খালি ছক
+- `server.js` — Express + @eryxenx/fca (FCA v2)
+- `cookies.example.json` — খালি ছক
 - `package.json`, `render.yaml`, `.gitignore`
