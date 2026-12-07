@@ -14,7 +14,10 @@ Messenger সবসময় অনলাইন রাখে — W যেমন 
 - প্যানেল থেকেও কুকি পেস্ট করা যায় (🍪 কুকি বসাও) — সেভ হলে ব্রাউজার
   আবার চালু হয়ে কুকি দিয়ে ঢুকবে।
 - কুকি পাবার উপায়: লগইন করা ব্রাউজারে Cookie-Editor এক্সটেনশন দিয়ে
-  facebook.com-এর কুকি Export করো (Kiwi Browser-এ Android-এও চলে)।
+  facebook.com-এর কুকি Export করো। Android-এ Chrome-এ এক্সটেনশন চলে
+  না — Yandex Browser (Play Store) নামাও, Chrome Web Store থেকে
+  Cookie-Editor যোগ করো, তারপর facebook.com খুলে Export করো।
+  (Kiwi Browser আর নেই — ২০২৫-এ বন্ধ হয়ে গেছে, নামিও না।)
   দরকারি কুকি: `c_user`, `xs`, `sb`, `datr`।
 
 ### ২. ইমেইল + পাসওয়ার্ড (ব্যাকআপ)

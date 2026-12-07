@@ -110,17 +110,20 @@ function readLogin() {
 }
 
 // ---------- লগইন চেক ----------
-// Messenger-এ ঢোকা আছে কি না — URL + পেজের লেখা দিয়ে (best-effort)।
+// Messenger-এ ঢোকা আছে কি না — কঠিনভাবে দেখো: লগইন ফর্ম (#email) থাকলে
+// নিশ্চিত লগইন নেই; চ্যাটের লিংক (a[href^="/t/"]) থাকলেই লগইন আছে।
+// (শুধু "Messenger" লেখা দেখে নয় — লগআউট পেজেও ওই লেখা থাকে।)
 async function checkLoggedIn() {
     if (!page) return false;
     try {
         const url = page.url() || '';
         if (/login|checkpoint|recover/i.test(url)) return false;
-        const text = await page.evaluate(() => document.body ? document.body.innerText.slice(0, 2000) : '');
-        if (/Log into Facebook|লগ ইন করুন/i.test(text)) return false;
-        // চ্যাটের তালিকা বা Messenger UI থাকলে লগইন আছে ধরে নাও
-        if (/Chats|Messenger/i.test(text)) return true;
-        return !/login/i.test(url);
+        const state = await page.evaluate(() => {
+            if (document.querySelector('#email')) return 'login-form';
+            if (document.querySelector('a[href^="/t/"]')) return 'chats';
+            return 'unknown';
+        });
+        return state === 'chats';
     } catch (e) {
         return false;
     }
@@ -414,7 +417,9 @@ app.get('/screenshot', async (req, res) => {
     try {
         const shot = await page.screenshot({ type: 'png' });
         res.set('Content-Type', 'image/png');
-        res.send(shot);
+        // puppeteer 23 screenshot() Uint8Array দেয় — Buffer না বানালে
+        // Express সেটাকে JSON object হিসেবে পাঠায়, ছবি আসে না
+        res.send(Buffer.from(shot));
     } catch (e) {
         res.status(500).send(`স্ক্রিনশট হয়নি: ${e.message}`);
     }
