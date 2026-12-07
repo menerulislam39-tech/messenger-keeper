@@ -312,7 +312,7 @@ setInterval(async () => {
     } catch (err) {
         addLog(`Keep-Alive সতর্কতা: ${err.message}`);
         // সেশন বন্ধ হয়ে গেলে শুধু লগ নয় — ব্রাউজার রিসেট করে আবার চালু করো,
-        // নাহলে ৩০ মিনিটের রিফ্রেশও মরা পেজেই চেষ্টা করতে থাকবে
+        // নাহলে ১০ সেকেন্ডের রিফ্রেশও মরা পেজেই চেষ্টা করতে থাকবে
         if (/Session closed|Target closed|Protocol error|disconnected/i.test(err.message)) {
             if (browser) await browser.close().catch(() => {});
             browser = null;
@@ -322,11 +322,19 @@ setInterval(async () => {
     }
 }, 2 * 60 * 1000);
 
-// প্রতি ৩০ মিনিট পর পর লাস্ট ভিজিট করা লিংকে ঢোকা (30 * 60 * 1000 ms)
+// প্রতি ১০ সেকেন্ড পর পর লাস্ট ভিজিট করা লিংকে ঢোকা (10 * 1000 ms)
+// পেজ লোড ১০ সেকেন্ডের বেশি নিলে পরের রিফ্রেশ আগেরটার উপর উঠবে না — গার্ড।
+let refreshing = false;
 setInterval(async () => {
-    addLog('৩০ মিনিট পূর্ণ হয়েছে — লাস্ট Messenger লিংক রিফ্রেশ করা হচ্ছে...');
-    await visitUrl(lastVisitedUrl);
-}, 30 * 60 * 1000);
+    if (refreshing) return;
+    refreshing = true;
+    try {
+        addLog('১০ সেকেন্ড পূর্ণ হয়েছে — লাস্ট Messenger লিংক রিফ্রেশ করা হচ্ছে...');
+        await visitUrl(lastVisitedUrl);
+    } finally {
+        refreshing = false;
+    }
+}, 10 * 1000);
 
 // ওয়েব ড্যাশবোর্ড
 app.get('/', (req, res) => {
@@ -365,7 +373,7 @@ app.get('/', (req, res) => {
             <p><strong>ইমেইল+পাসওয়ার্ড:</strong> ${loginSrc}</p>
             <p><strong>Saved Session:</strong> ${hasSession ? 'Saved & Active ✅' : 'Not Saved ❌'}</p>
             <p><strong>Last Link:</strong> <a href="${lastVisitedUrl}" target="_blank" style="color:#38bdf8;">${lastVisitedUrl}</a></p>
-            <p><strong>Last Refresh:</strong> ${lastRefreshTime} (প্রতি ৩০ মিনিট পর পর)</p>
+            <p><strong>Last Refresh:</strong> ${lastRefreshTime} (প্রতি ১০ সেকেন্ড পর পর)</p>
             <p><strong>Last Keep-Alive:</strong> ${lastKeepAliveTime} (প্রতি ২ মিনিট পর পর)</p>
             <p><a href="/screenshot" target="_blank" style="color:#38bdf8;">📸 এখনকার স্ক্রিনশট দেখো</a> — লগইন হয়েছে কি না, সবুজ ডট দেখাচ্ছে কি না, এখানেই দেখা যাবে।</p>
         </div>
@@ -384,7 +392,7 @@ app.get('/', (req, res) => {
 
         <div class="card">
             <form method="POST" action="/browse">
-                <label><strong>Messenger / Chat লিংক দিন (লাস্ট লিংক হিসেবে সেভ হবে ও ৩০ মিনিট পর পর ঢুকবে):</strong></label>
+                <label><strong>Messenger / Chat লিংক দিন (লাস্ট লিংক হিসেবে সেভ হবে ও ১০ সেকেন্ড পর পর ঢুকবে):</strong></label>
                 <input type="url" name="url" placeholder="https://www.messenger.com/t/..." required value="${lastVisitedUrl}">
                 <button type="submit" class="btn-go">লিংক সেট ও ব্রাউজ করুন</button>
             </form>
